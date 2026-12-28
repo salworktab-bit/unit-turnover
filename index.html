@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>820 Unit Turnover</title>
+<style>
+body{font-family:Arial;margin:0 auto;padding:14px;max-width:700px}
+input,select,button{font-size:17px;padding:10px;margin:4px 0;box-sizing:border-box;border-radius:8px;border:1px solid #bbb}
+.full{width:100%}button{background:#2f5d46;color:#fff;border:0}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:8px}.cards button{background:#eef3f0;color:#222;text-align:left}
+.cards b{display:block;font-size:28px}.row{border-bottom:1px solid #ddd;padding:8px 0}.low{color:#b00020}
+.row input{width:80px}.label{display:inline-block;width:200px;text-align:center;margin:8px;break-inside:avoid}
+@media print{button,h1{display:none}}
+</style></head><body>
+<h1>820 Unit Turnover</h1><div id="app"></div><p id="msg"></p>
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script>
+const API='https://script.google.com/macros/s/AKfycbylwK6TPz9q90RwfQSR27E1MLDLqKgENryMXuqWys8qR1iLeisL_VphR8pl0ZhwEVv4CQ/exec';
+const app=document.getElementById('app'), msg=document.getElementById('msg');
+let names={}, cart={}, data, key='', scanner, last={}, sendId;
+
+function el(tag,text,parent,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;(parent||app).append(e);return e}
+function btn(text,fn,parent,cls){const b=el('button',text,parent,cls);b.onclick=fn;return b}
+function input(ph,val,parent,type){const i=el('input',null,parent,parent?'':'full');i.placeholder=ph;i.type=type||'text';i.value=val;return i}
+function say(t){msg.textContent=t}
+async function call(body){
+  const r=await fetch(API,{method:'POST',body:JSON.stringify(body)});
+  const j=await r.json(); if(j.error) throw new Error(j.error); return j;
+}
+
+async function takeout(){
+  app.textContent='';
+  const building=input('Building address','820 Glenmore');
+  const apt=input('Apartment',''), name=input('Name','');
+  el('p','Date: '+new Date().toLocaleDateString());
+  btn('Items taken (scan)',startScan,null,'full');
+  const reader=el('div');reader.id='reader';
+  const stop=btn('Stop camera',stopScan,null,'full');stop.id='stop';stop.hidden=true;
+  const pick=el('select',null,null,'full');pick.add(new Option('...or pick an item',''));
+  const list=el('div');list.id='cart';
+  const send=btn('Submit',async()=>{
+    const lines=Object.keys(cart).map(c=>({code:c,qty:cart[c].value}));
+    if(!apt.value.trim()||!name.value.trim()||!lines.length) return say('Enter apartment, name and at least one item.');
+    send.disabled=true;say('Saving...');await stopScan();
+    sendId=sendId||String(Date.now())+Math.random();
+    try{
+      await call({action:'submit',id:sendId,building:building.value,apt:apt.value.trim(),name:name.value.trim(),lines});
+      cart={};sendId=null;await takeout();say('Saved. Thank you!');
+    }catch(e){say('Not saved: '+e.message);send.disabled=false}
+  },null,'full');
+  try{
+    (await call({action:'items'})).items.forEach(x=>{names[x[0]]=x[1];pick.add(new Option('#'+x[0]+' '+x[1],x[0]))});
+  }catch(e){say('No connection: '+e.message)}
+  pick.onchange=()=>{if(pick.value)add(pick.value);pick.value=''};
+}
+function add(code){
+  if(!names[code]) return say('Not an item code.');
+  if(cart[code]) return say('#'+code+' is already added. Change its number if needed.');
+  const row=el('div','#'+code+' '+names[code]+' ',document.getElementById('cart'),'row');
+  const q=input('Qty',1,row,'number');q.min=1;cart[code]=q;
+  btn('Remove',()=>{delete cart[code];row.remove()},row);
+  say('Added #'+code+' '+names[code]);if(navigator.vibrate)navigator.vibrate(150);
+}
+async function startScan(){
+  if(scanner) return;
+  if(!Object.keys(names).length) return say('Still loading. Try again in a moment.');
+  scanner=new Html5Qrcode('reader');
+  try{
+    await scanner.start({facingMode:'environment'},{fps:10,qrbox:220},text=>{
+      if(last.text===text&&Date.now()-last.time<3000){last.time=Date.now();return}
+      last={text,time:Date.now()};
+      if(text.startsWith('INV:'))add(text.slice(4));
+    });
+    document.getElementById('stop').hidden=false;
+  }catch(e){scanner=null;say('Camera blocked. Allow camera access for this page.')}
+}
+async function stopScan(){
+  if(!scanner) return;
+  try{await scanner.stop();scanner.clear()}catch(e){}
+  scanner=null;const s=document.getElementById('stop');if(s)s.hidden=true;
+}
+
+async function load(changes){
+  say('Loading...');
+  try{data=await call({action:changes?'stock':'dash',key,changes});say(changes?'Saved.':'');home()}
+  catch(e){say(e.message);if(e.message==='Wrong password')login()}
+}
+function login(){
+  app.textContent='';
+  const p=input('Dashboard password','',null,'password');
+  btn('Open dashboard',()=>{key=p.value.trim();load()},null,'full');
+}
+const isLow=r=>r.min!==''&&Number(r.hand)<=Number(r.min);
+const week=()=>data.log.filter(l=>Date.now()-new Date(l.time)<7*864e5);
+const entry=l=>new Date(l.time).toLocaleString()+' | '+l.building+' apt '+l.apt+' | '+l.name+' | #'+l.code+' '+l.item+' x '+l.qty;
+function page(title){app.textContent='';btn('Back',home);el('h2',title)}
+function logs(list){list.slice().reverse().forEach(l=>el('div',entry(l),null,'row'));if(!list.length)el('p','Nothing yet.')}
+function home(){
+  app.textContent='';
+  const low=data.rows.filter(isLow), w=week(), units=[...new Set(w.map(l=>l.building+' apt '+l.apt))];
+  const cards=el('div',null,null,'cards');
+  const card=(t,n,fn)=>el('b',n,btn(t,fn,cards));
+  card('Items tracked',data.rows.length,()=>stock(data.rows,'All items'));
+  card('Running low',low.length,()=>stock(low,'Running low'));
+  card('Taken this week',w.reduce((s,l)=>s+Number(l.qty),0),()=>{page('Taken this week');logs(w)});
+  card('Units served this week',units.length,()=>{page('Units served');units.forEach(u=>btn(u,()=>{page(u);logs(data.log.filter(l=>l.building+' apt '+l.apt===u))},null,'full'))});
+  btn('Update stock',()=>stock(data.rows,'Update stock'),null,'full');
+  btn('Reports',report,null,'full');
+  btn('Print QR codes',labels,null,'full');
+  btn('Refresh',()=>load(),null,'full');
+  el('h3','Restock now');
+  low.forEach(r=>el('div','#'+r.code+' '+r.item+': '+r.hand+' left',null,'row low'));
+  if(!low.length)el('p','Nothing is low.');
+  el('h3','Recent take-outs');logs(data.log.slice(-10));
+}
+function stock(rows,title){
+  page(title);
+  const fields=rows.map(r=>{
+    const row=el('div',null,null,'row'+(isLow(r)?' low':''));
+    el('div','#'+r.code+' '+r.item,row);
+    const f={code:r.code};
+    [['hand','On hand',r.hand],['add','Delivery +',''],['min','Restock at',r.min]].forEach(([k,label,v])=>{
+      el('small',label+' ',row);f[k]=input(label,v,row,'number');f[k].min=0;f[k].dataset.old=v;
+    });
+    return f;
+  });
+  btn('Save',()=>{
+    const changes=[];
+    fields.forEach(f=>{
+      const c={code:f.code};
+      ['hand','add','min'].forEach(k=>{if(f[k].value!==f[k].dataset.old)c[k]=f[k].value});
+      if(Object.keys(c).length>1)changes.push(c);
+    });
+    if(changes.length)load(changes);else say('No changes.');
+  },null,'full');
+}
+function report(){
+  page('Reports');
+  el('small','From');const from=input('From','',null,'date');
+  el('small','To');const to=input('To','',null,'date');
+  const apt=input('Apartment (leave empty for all)','');
+  btn('Download report',()=>{
+    const list=data.log.filter(l=>{
+      const day=new Date(l.time).toLocaleDateString('en-CA');
+      return(!from.value||day>=from.value)&&(!to.value||day<=to.value)&&(!apt.value.trim()||l.apt===apt.value.trim());
+    });
+    const cell=v=>{v=String(v);if(/^[=+\-@]/.test(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'};
+    const csv=[['Date and time','Building','Apartment','Name','Code','Item','Quantity']]
+      .concat(list.map(l=>[new Date(l.time).toLocaleString(),l.building,l.apt,l.name,'#'+l.code,l.item,l.qty]))
+      .map(r=>r.map(cell).join(',')).join('\n');
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
+    a.download='820_unit_turnover_report.csv';a.click();say(list.length+' lines downloaded.');
+  },null,'full');
+}
+function labels(){
+  page('QR codes');btn('Print',()=>print());el('br');
+  const box=(d,t)=>{const b=el('div',null,null,'label');el('img',null,b).src='https://quickchart.io/qr?size=150&text='+encodeURIComponent(d);el('br',null,b);el('b',t,b)};
+  box(location.href.split('#')[0],'DOOR: scan to start');
+  data.rows.forEach(r=>box('INV:'+r.code,'#'+r.code+' '+r.item));
+}
+location.hash==='#dashboard'?login():takeout();
+window.onhashchange=()=>location.reload();
+</script></body></html>
