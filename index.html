@@ -7,7 +7,12 @@ input,select,button{font-size:17px;padding:10px;margin:4px 0;box-sizing:border-b
 .full{width:100%}button{background:#2f5d46;color:#fff;border:0}
 .cards{display:grid;grid-template-columns:1fr 1fr;gap:8px}.cards button{background:#eef3f0;color:#222;text-align:left}
 .cards b{display:block;font-size:28px}.row{border-bottom:1px solid #ddd;padding:8px 0}.low{color:#b00020}
-.row input{width:80px}.label{display:inline-block;width:200px;text-align:center;margin:8px;break-inside:avoid}
+.row input{width:80px}
+.fields{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}.fields label{font-size:13px}.fields input{width:100%;display:block}
+.save{position:sticky;bottom:8px}
+#sheet{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px;z-index:10}
+#sheet>div{background:#fff;border-radius:12px;padding:16px;width:100%;max-width:360px;text-align:center}
+#sheet input{width:90px;text-align:center;font-size:24px;margin:4px 8px}.label{display:inline-block;width:200px;text-align:center;margin:8px;break-inside:avoid}
 @media print{button,h1{display:none}}
 </style></head><body>
 <h1>820 Unit Turnover</h1><div id="app"></div><p id="msg"></p>
@@ -27,7 +32,7 @@ async function call(body){
 }
 
 async function takeout(){
-  app.textContent='';
+  app.textContent='';cart={};
   const building=input('Building address','820 Glenmore');
   const apt=input('Apartment',''), name=input('Name','');
   el('p','Date: '+new Date().toLocaleDateString());
@@ -51,13 +56,34 @@ async function takeout(){
   }catch(e){say('No connection: '+e.message)}
   pick.onchange=()=>{if(pick.value)add(pick.value);pick.value=''};
 }
+// Ask before adding; scanning is ignored while this box is open
 function add(code){
   if(!names[code]) return say('Not an item code.');
-  if(cart[code]) return say('#'+code+' is already added. Change its number if needed.');
+  if(document.getElementById('sheet')) return;
+  const old=cart[code];
+  const shade=el('div');shade.id='sheet';const box=el('div',null,shade);
+  el('p',old?'Already on your list. Change the quantity?':'Are you taking this item?',box);
+  el('h2','#'+code+' '+names[code],box);
+  el('div','Quantity',box);
+  let q;
+  const step=n=>{q.value=Math.max(1,(Number(q.value)||0)+n)};
+  btn('\u2212',()=>step(-1),box);
+  q=input('Qty',old?old.value:1,box,'number');q.min=1;q.inputMode='numeric';
+  btn('+',()=>step(1),box);
+  const close=()=>{shade.remove();last.time=Date.now()};
+  btn(old?'Yes, update':'Yes, add it',()=>{
+    const n=Number(q.value);
+    if(!Number.isInteger(n)||n<1){q.value=1;return}
+    if(cart[code])cart[code].value=n;else addRow(code,n);
+    close();say('Added #'+code+' '+names[code]+' x '+n);
+  },box,'full');
+  btn('Cancel',()=>{close();say('Not added.')},box,'full');
+  if(navigator.vibrate)navigator.vibrate(150);
+}
+function addRow(code,n){
   const row=el('div','#'+code+' '+names[code]+' ',document.getElementById('cart'),'row');
-  const q=input('Qty',1,row,'number');q.min=1;cart[code]=q;
+  const q=input('Qty',n,row,'number');q.min=1;cart[code]=q;
   btn('Remove',()=>{delete cart[code];row.remove()},row);
-  say('Added #'+code+' '+names[code]);if(navigator.vibrate)navigator.vibrate(150);
 }
 async function startScan(){
   if(scanner) return;
@@ -117,8 +143,9 @@ function stock(rows,title){
     const row=el('div',null,null,'row'+(isLow(r)?' low':''));
     el('div','#'+r.code+' '+r.item,row);
     const f={code:r.code};
+    const grid=el('div',null,row,'fields');
     [['hand','On hand',r.hand],['add','Delivery +',''],['min','Restock at',r.min]].forEach(([k,label,v])=>{
-      el('small',label+' ',row);f[k]=input(label,v,row,'number');f[k].min=0;f[k].dataset.old=v;
+      const box=el('label',label,grid);f[k]=input(k==='add'?'0':'',v,box,'number');f[k].min=0;f[k].dataset.old=v;
     });
     return f;
   });
@@ -130,7 +157,7 @@ function stock(rows,title){
       if(Object.keys(c).length>1)changes.push(c);
     });
     if(changes.length)load(changes);else say('No changes.');
-  },null,'full');
+  },null,'full save');
 }
 function report(){
   page('Reports');
