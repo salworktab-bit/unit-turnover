@@ -104,9 +104,9 @@ async function stopScan(){
   scanner=null;const s=document.getElementById('stop');if(s)s.hidden=true;
 }
 
-async function load(changes){
+async function load(changes,entry){
   say('Loading...');
-  try{data=await call({action:changes?'stock':'dash',key,changes});say(changes?'Saved.':'');home()}
+  try{data=await call({action:entry?'remove':changes?'stock':'dash',key,changes,entry});say(entry?'Deleted. Stock put back.':changes?'Saved.':'');home()}
   catch(e){say(e.message);if(e.message==='Wrong password')login()}
 }
 function login(){
@@ -118,7 +118,13 @@ const isLow=r=>r.min!==''&&Number(r.hand)<=Number(r.min);
 const week=()=>data.log.filter(l=>Date.now()-new Date(l.time)<7*864e5);
 const entry=l=>new Date(l.time).toLocaleString()+' | '+l.building+' apt '+l.apt+' | '+l.name+' | #'+l.code+' '+l.item+' x '+l.qty;
 function page(title){app.textContent='';btn('Back',home);el('h2',title)}
-function logs(list){list.slice().reverse().forEach(l=>el('div',entry(l),null,'row'));if(!list.length)el('p','Nothing yet.')}
+function logs(list){
+  list.slice().reverse().forEach(l=>{
+    const row=el('div',entry(l)+' ',null,'row');
+    btn('Delete',()=>{if(confirm('Delete '+l.qty+' x #'+l.code+' '+l.item+' (apt '+l.apt+')? The quantity goes back into stock.'))load(null,l)},row);
+  });
+  if(!list.length)el('p','Nothing yet.');
+}
 function home(){
   app.textContent='';
   const low=data.rows.filter(isLow), w=week(), units=[...new Set(w.map(l=>l.building+' apt '+l.apt))];
@@ -129,6 +135,7 @@ function home(){
   card('Taken this week',w.reduce((s,l)=>s+Number(l.qty),0),()=>{page('Taken this week');logs(w)});
   card('Units served this week',units.length,()=>{page('Units served');units.forEach(u=>btn(u,()=>{page(u);logs(data.log.filter(l=>l.building+' apt '+l.apt===u))},null,'full'))});
   btn('Update stock',()=>stock(data.rows,'Update stock'),null,'full');
+  btn('All take-outs (delete mistakes)',()=>{page('All take-outs');logs(data.log)},null,'full');
   btn('Reports',report,null,'full');
   btn('Print QR codes',labels,null,'full');
   btn('Refresh',()=>load(),null,'full');
