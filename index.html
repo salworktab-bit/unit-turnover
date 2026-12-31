@@ -55,7 +55,7 @@ function showMissing(m){
 }
 
 // Spanish for the take-out screen (emails and dashboard stay in English)
-let mode='', fromDash=false; // mode: '' take-out, 'return', 'delivery'
+let needPin=false, mode='', fromDash=false; // mode: '' take-out, 'return', 'delivery'
 let lang='en';try{lang=localStorage.getItem('lang')||'en'}catch(e){}
 const T=(en,es)=>lang==='es'?es:en;
 const ES={'1A':'Bote de basura pequeño, negro','1B':'Bolsas pequeñas de basura','1C':'Rollo de papel higiénico','1D':'Jabón de manos','2A':'Bote de basura pequeño, blanco','2B':'Forro para cortina de baño','2C':'Aros para cortina de baño','2D':'Productos de higiene menstrual','2E':'Toalla de manos','3':'Protector de colchón','4':'Almohada','5':'Juego de sábanas individuales','6':'Cobija/edredón','7':'Toalla','8':'Juego de ollas','9':'Cubiertos para comer','10':'Toalla de cocina','11':'Salero y pimentero','12':'Abrelatas','13':'Escurridor de platos','14':'Vajilla','15':'Recipientes para comida con tapa','16':'Bote de basura de cocina con bolsas','17':'Esponjas','18':'Cubeta','19':'Jabón para platos','20':'Limpiador multiusos y de baño','21':'Trapeador','22':'Escoba y recogedor','23':'Mr. Clean','24':'AJAX','25':'Persianas','26':'Barras para puertas del balcón','27':'Cortinas para puertas del balcón'};
@@ -118,7 +118,7 @@ async function takeout(keep){
     btn(T('\ud83d\ude9a Delivery arrived','\ud83d\ude9a Llegó una entrega'),()=>go('delivery'),null,'full alt');
   }
   try{
-    (await call({action:'items'})).items.forEach(x=>{names[x[0]]=x[1];pick.add(new Option('#'+x[0]+' '+nm(x[0]),x[0]))});
+    const got=await call({action:'items'});needPin=got.pin;got.items.forEach(x=>{names[x[0]]=x[1];pick.add(new Option('#'+x[0]+' '+nm(x[0]),x[0]))});
     if(keep)keep.items.forEach(([c,n])=>addRow(c,n));
   }catch(e){say(T('No connection: ','Sin conexión: ')+e.message)}
   pick.onchange=()=>{if(pick.value)add(pick.value);pick.value=''};
@@ -133,15 +133,25 @@ function confirmStock(lines,info){
   const shade=el('div',null,document.body);shade.id='sheet';const box=el('div',null,shade);box.style.cssText='max-height:90vh;overflow:auto';
   el('h3',mode==='return'?T('Return these to stock?','¿Devolver al inventario?'):T('Add this delivery to stock?','¿Agregar esta entrega al inventario?'),box);
   lines.forEach(l=>el('div','#'+l.code+' '+nm(l.code)+'  + '+l.qty,box,'row'));
+  // Workers type the PIN; the dashboard is already signed in
+  let pin;
+  if(needPin&&!fromDash){pin=input('PIN','',box,'password');pin.inputMode='numeric';pin.maxLength=8;pin.style.width='100%'}
+  const why=el('p','',box,'low');
   const yes=btn(T('Yes, add to stock','Sí, agregar'),async()=>{
+    if(pin&&!pin.value.trim()){why.textContent=T('Enter the PIN.','Escriba el PIN.');return}
     yes.disabled=no.disabled=true;say('');yes.textContent=T('Saving...','Guardando...');
     sendId=sendId||String(Date.now())+Math.random();
     try{
-      await call({action:mode,id:sendId,...info,lines});
+      await call({action:mode,id:sendId,...info,lines,pin:pin?pin.value.trim():'',key:fromDash?key:''});
       shade.remove();cart={};sendId=null;const d=fromDash;mode='';fromDash=false;
       if(d)await load();else await takeout();
       say(T('Added to stock. Thank you!','Agregado al inventario. ¡Gracias!'));
-    }catch(e){shade.remove();say(T('Not saved: ','No se guardó: ')+e.message)}
+    }catch(e){
+      const bad=e.message==='Wrong PIN';if(bad)needPin=true;
+      why.textContent=bad?T('Wrong PIN.','PIN incorrecto.'):T('Not saved: ','No se guardó: ')+e.message;
+      if(bad&&!pin){shade.remove();return confirmStock(lines,info)}
+      yes.disabled=no.disabled=false;yes.textContent=T('Yes, add to stock','Sí, agregar');
+    }
   },box,'full');
   const no=btn(T('Cancel','Cancelar'),()=>shade.remove(),box,'full alt');
 }
@@ -193,9 +203,9 @@ async function stopScan(){
   scanner=null;const s=document.getElementById('stop');if(s)s.hidden=true;
 }
 
-async function load(changes,entry,unit){
+async function load(changes,entry,unit,newPin){
   say('Loading...');
-  try{data=await call({action:unit?'removeUnit':entry?'remove':changes?'stock':'dash',key,changes,entry,unit});say(unit?'Unit deleted. Stock updated.':entry?'Deleted. Stock updated.':changes?'Saved.':'');home()}
+  try{data=await call({action:newPin!=null?'setPin':unit?'removeUnit':entry?'remove':changes?'stock':'dash',key,changes,entry,unit,newPin});say(newPin!=null?'PIN saved.':unit?'Unit deleted. Stock updated.':entry?'Deleted. Stock updated.':changes?'Saved.':'');home()}
   catch(e){say(e.message);if(e.message==='Wrong password')login()}
 }
 function login(){
@@ -226,6 +236,8 @@ function home(){
   btn('Update stock',()=>stock(data.rows,'Update stock'),null,'full');
   btn('\ud83d\ude9a Scan delivery',()=>{mode='delivery';fromDash=true;cart={};sendId=null;say('');takeout()},null,'full');
   btn('Units (view or delete)',unitList,null,'full');
+  btn(data.pin?'Change delivery/return PIN':'Set delivery/return PIN',pinPage,null,'full');
+  if(!data.pin)el('p','No PIN yet: anyone with the door code can add returns and deliveries.',null,'low');
   btn('All take-outs (delete mistakes)',()=>{page('All take-outs');logs(data.log)},null,'full');
   btn('Reports',report,null,'full');
   btn('Print QR codes',labels,null,'full');
@@ -239,6 +251,16 @@ function home(){
   if(!Object.keys(out).length)el('p','Nothing reported.');
   else el('small','An item leaves this list when you add a delivery or change On hand.');
   el('h3','Recent take-outs');logs(data.log.slice(-10));
+}
+function pinPage(){
+  page('Delivery and return PIN');
+  el('p','Workers must type this PIN to add a return or delivery. Use 4 to 8 numbers.');
+  const a=input('New PIN','',null,'password'), b=input('Type it again','',null,'password');a.inputMode=b.inputMode='numeric';
+  btn('Save PIN',()=>{
+    if(!/^\d{4,8}$/.test(a.value))return say('Use 4 to 8 numbers.');
+    if(a.value!==b.value)return say('The two PINs do not match.');
+    load(null,null,null,a.value);
+  },null,'full');
 }
 function unitList(){
   page('Units');
