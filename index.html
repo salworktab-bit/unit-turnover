@@ -237,6 +237,7 @@ function home(){
   btn('\ud83d\ude9a Scan delivery',()=>{mode='delivery';fromDash=true;cart={};sendId=null;say('');takeout()},null,'full');
   btn('Units (view or delete)',unitList,null,'full');
   btn(data.pin?'Change delivery/return PIN':'Set delivery/return PIN',pinPage,null,'full');
+  btn('Change password',passwordPage,null,'full');
   if(!data.pin)el('p','No PIN yet: anyone with the door code can add returns and deliveries.',null,'low');
   btn('All take-outs (delete mistakes)',()=>{page('All take-outs');logs(data.log)},null,'full');
   btn('Reports',report,null,'full');
@@ -260,6 +261,19 @@ function pinPage(){
     if(!/^\d{4,8}$/.test(a.value))return say('Use 4 to 8 numbers.');
     if(a.value!==b.value)return say('The two PINs do not match.');
     load(null,null,null,a.value);
+  },null,'full');
+}
+function passwordPage(){
+  page('Change dashboard password');
+  el('p','Use at least 8 characters.');
+  const a=input('New password','',null,'password'), b=input('Type it again','',null,'password');
+  const save=btn('Save password',async()=>{
+    const n=a.value.trim();
+    if(n.length<8||n.length>40)return say('Use 8 to 40 characters.');
+    if(n!==b.value.trim())return say('The two passwords do not match.');
+    save.disabled=true;say('Saving...');
+    try{data=await call({action:'setKey',key,newKey:n});key=n;say('Password changed.');home()}
+    catch(e){say('Not changed: '+e.message);save.disabled=false}
   },null,'full');
 }
 function unitList(){
