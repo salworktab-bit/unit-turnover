@@ -4,7 +4,7 @@
 <style>
 body{font-family:Arial;margin:0 auto;padding:14px;max-width:700px}
 input,select,button{font-size:17px;padding:10px;margin:4px 0;box-sizing:border-box;border-radius:8px;border:1px solid #bbb}
-.full{width:100%}button{background:#2f5d46;color:#fff;border:0}
+.full{width:100%}button{background:#2f5d46;color:#fff;border:0}button.alt{background:#fff;color:#2f5d46;border:2px solid #2f5d46}button.red{background:#b00020}
 .cards{display:grid;grid-template-columns:1fr 1fr;gap:8px}.cards button{background:#eef3f0;color:#222;text-align:left}
 .cards b{display:block;font-size:28px}.row{border-bottom:1px solid #ddd;padding:8px 0}.low{color:#b00020}
 .row input{width:80px}
@@ -55,6 +55,7 @@ function showMissing(m){
 }
 
 // Spanish for the take-out screen (emails and dashboard stay in English)
+let mode='', fromDash=false; // mode: '' take-out, 'return', 'delivery'
 let lang='en';try{lang=localStorage.getItem('lang')||'en'}catch(e){}
 const T=(en,es)=>lang==='es'?es:en;
 const ES={'1A':'Bote de basura pequeño, negro','1B':'Bolsas pequeñas de basura','1C':'Rollo de papel higiénico','1D':'Jabón de manos','2A':'Bote de basura pequeño, blanco','2B':'Forro para cortina de baño','2C':'Aros para cortina de baño','2D':'Productos de higiene menstrual','2E':'Toalla de manos','3':'Protector de colchón','4':'Almohada','5':'Juego de sábanas individuales','6':'Cobija/edredón','7':'Toalla','8':'Juego de ollas','9':'Cubiertos para comer','10':'Toalla de cocina','11':'Salero y pimentero','12':'Abrelatas','13':'Escurridor de platos','14':'Vajilla','15':'Recipientes para comida con tapa','16':'Bote de basura de cocina con bolsas','17':'Esponjas','18':'Cubeta','19':'Jabón para platos','20':'Limpiador multiusos y de baño','21':'Trapeador','22':'Escoba y recogedor','23':'Mr. Clean','24':'AJAX','25':'Persianas','26':'Barras para puertas del balcón','27':'Cortinas para puertas del balcón'};
@@ -77,16 +78,30 @@ async function takeout(keep){
     lang=T('es','en');try{localStorage.setItem('lang',lang)}catch(e){}
     say('');takeout(now);
   },null,'full');
+  if(mode){
+    btn(T('Back','Atrás'),async()=>{
+      await stopScan();say('');const d=fromDash;mode='';fromDash=false;sendId=null;
+      if(d){cart={};load()}else takeout();
+    },null,'full alt');
+    el('h2',mode==='return'?T('Return items','Devolver artículos'):T('Scan delivery','Escanear entrega'));
+  }
   const building=input(T('Building address','Dirección del edificio'),keep?keep.building:'820 Glenmore');
   const apt=input(T('Apartment','Apartamento'),keep?keep.apt:''), name=input(T('Name','Nombre'),keep?keep.name:'');
+  building.hidden=apt.hidden=mode==='delivery';if(mode==='return')building.hidden=false;
   el('p',T('Date: ','Fecha: ')+new Date().toLocaleDateString());
-  btn(T('Items taken (scan)','Artículos que lleva (escanear)'),startScan,null,'full');
+  btn(mode==='return'?T('Scan items you are bringing back','Escanear lo que devuelve'):mode?T('Scan item','Escanear artículo'):T('Items taken (scan)','Artículos que lleva (escanear)'),startScan,null,'full');
   const reader=el('div');reader.id='reader';
   const stop=btn(T('Stop camera','Apagar cámara'),stopScan,null,'full');stop.id='stop';stop.hidden=true;
   const pick=el('select',null,null,'full');pick.add(new Option(T('...or pick an item','...o elija un artículo'),''));
   const list=el('div');list.id='cart';
-  const send=btn(T('Submit','Enviar'),async()=>{
+  const send=btn(mode==='return'?T('Return to stock','Devolver al inventario'):mode?T('Add to stock','Agregar al inventario'):T('Submit','Enviar'),async()=>{
     const lines=Object.keys(cart).map(c=>({code:c,qty:cart[c].value}));
+    if(mode){
+      if(!name.value.trim()||(mode==='return'&&!apt.value.trim())||!lines.length) return say(mode==='return'?T('Enter apartment, name and at least one item.','Escriba el apartamento, su nombre y al menos un artículo.'):T('Enter your name and at least one item.','Escriba su nombre y al menos un artículo.'));
+      if(lines.some(l=>!(Number.isInteger(Number(l.qty))&&l.qty>0))) return say(T('Check the quantities.','Revise las cantidades.'));
+      await stopScan();say('');
+      return confirmStock(lines,{building:building.value,apt:apt.value.trim(),name:name.value.trim()});
+    }
     if(!apt.value.trim()||!name.value.trim()) return say(T('Enter apartment and name.','Escriba el apartamento y su nombre.'));
     const m=missing();
     if(m.list.length){await stopScan();say(T('Items missing.','Faltan artículos.'));return showMissing(m)}
@@ -98,11 +113,37 @@ async function takeout(keep){
       cart={};sendId=null;await takeout();say(T('Saved. Thank you!','Guardado. ¡Gracias!'));
     }catch(e){say(T('Not saved: ','No se guardó: ')+e.message);send.disabled=false}
   },null,'full');
+  if(!mode){
+    btn(T('Return items','Devolver artículos'),()=>go('return'),null,'full alt');
+    btn(T('\ud83d\ude9a Delivery arrived','\ud83d\ude9a Llegó una entrega'),()=>go('delivery'),null,'full alt');
+  }
   try{
     (await call({action:'items'})).items.forEach(x=>{names[x[0]]=x[1];pick.add(new Option('#'+x[0]+' '+nm(x[0]),x[0]))});
     if(keep)keep.items.forEach(([c,n])=>addRow(c,n));
   }catch(e){say(T('No connection: ','Sin conexión: ')+e.message)}
   pick.onchange=()=>{if(pick.value)add(pick.value);pick.value=''};
+}
+async function go(m){
+  if(Object.keys(cart).length&&!confirm(T('Your list will be cleared. Continue?','Se borrará su lista. ¿Continuar?'))) return;
+  await stopScan();say('');mode=m;sendId=null;takeout();
+}
+// Final check before a return or delivery changes the stock
+function confirmStock(lines,info){
+  if(document.getElementById('sheet')) return;
+  const shade=el('div',null,document.body);shade.id='sheet';const box=el('div',null,shade);box.style.cssText='max-height:90vh;overflow:auto';
+  el('h3',mode==='return'?T('Return these to stock?','¿Devolver al inventario?'):T('Add this delivery to stock?','¿Agregar esta entrega al inventario?'),box);
+  lines.forEach(l=>el('div','#'+l.code+' '+nm(l.code)+'  + '+l.qty,box,'row'));
+  const yes=btn(T('Yes, add to stock','Sí, agregar'),async()=>{
+    yes.disabled=no.disabled=true;say('');yes.textContent=T('Saving...','Guardando...');
+    sendId=sendId||String(Date.now())+Math.random();
+    try{
+      await call({action:mode,id:sendId,...info,lines});
+      shade.remove();cart={};sendId=null;const d=fromDash;mode='';fromDash=false;
+      if(d)await load();else await takeout();
+      say(T('Added to stock. Thank you!','Agregado al inventario. ¡Gracias!'));
+    }catch(e){shade.remove();say(T('Not saved: ','No se guardó: ')+e.message)}
+  },box,'full');
+  const no=btn(T('Cancel','Cancelar'),()=>shade.remove(),box,'full alt');
 }
 // Ask before adding; scanning is ignored while this box is open
 function add(code){
@@ -110,7 +151,7 @@ function add(code){
   if(document.getElementById('sheet')) return;
   const old=cart[code];
   const shade=el('div');shade.id='sheet';const box=el('div',null,shade);
-  el('p',old?T('Already on your list. Change the quantity?','Ya está en su lista. ¿Cambiar la cantidad?'):T('Are you taking this item?','¿Lleva este artículo?'),box);
+  el('p',old?T('Already on your list. Change the quantity?','Ya está en su lista. ¿Cambiar la cantidad?'):mode==='return'?T('Are you returning this item?','¿Devuelve este artículo?'):mode?T('Did this item arrive?','¿Llegó este artículo?'):T('Are you taking this item?','¿Lleva este artículo?'),box);
   el('h2','#'+code+' '+nm(code),box);
   el('div',T('Quantity','Cantidad'),box);
   let q;
@@ -152,9 +193,9 @@ async function stopScan(){
   scanner=null;const s=document.getElementById('stop');if(s)s.hidden=true;
 }
 
-async function load(changes,entry){
+async function load(changes,entry,unit){
   say('Loading...');
-  try{data=await call({action:entry?'remove':changes?'stock':'dash',key,changes,entry});say(entry?'Deleted. Stock put back.':changes?'Saved.':'');home()}
+  try{data=await call({action:unit?'removeUnit':entry?'remove':changes?'stock':'dash',key,changes,entry,unit});say(unit?'Unit deleted. Stock updated.':entry?'Deleted. Stock updated.':changes?'Saved.':'');home()}
   catch(e){say(e.message);if(e.message==='Wrong password')login()}
 }
 function login(){
@@ -164,18 +205,18 @@ function login(){
 }
 const isLow=r=>r.min!==''&&Number(r.hand)<=Number(r.min);
 const week=()=>data.log.filter(l=>Date.now()-new Date(l.time)<7*864e5);
-const entry=l=>new Date(l.time).toLocaleString()+' | '+l.building+' apt '+l.apt+' | '+l.name+' | #'+l.code+' '+l.item+' x '+l.qty;
+const entry=l=>new Date(l.time).toLocaleString()+' | '+l.building+' apt '+l.apt+' | '+l.name+' | '+(l.qty<0?'RETURNED ':'')+'#'+l.code+' '+l.item+' x '+Math.abs(l.qty);
 function page(title){app.textContent='';btn('Back',home);el('h2',title)}
 function logs(list){
   list.slice().reverse().forEach(l=>{
     const row=el('div',entry(l)+' ',null,'row');
-    btn('Delete',()=>{if(confirm('Delete '+l.qty+' x #'+l.code+' '+l.item+' (apt '+l.apt+')? The quantity goes back into stock.'))load(null,l)},row);
+    btn('Delete',()=>{if(confirm('Delete '+Math.abs(l.qty)+' x #'+l.code+' '+l.item+' (apt '+l.apt+')? '+(l.qty<0?'The quantity comes back out of stock.':'The quantity goes back into stock.')))load(null,l)},row);
   });
   if(!list.length)el('p','Nothing yet.');
 }
 function home(){
   app.textContent='';
-  const low=data.rows.filter(isLow), w=week(), units=[...new Set(w.map(l=>l.building+' apt '+l.apt))];
+  const low=data.rows.filter(isLow), w=week(), units=[...new Set(w.filter(l=>l.qty>0).map(l=>l.building+' apt '+l.apt))];
   const cards=el('div',null,null,'cards');
   const card=(t,n,fn)=>el('b',n,btn(t,fn,cards));
   card('Items tracked',data.rows.length,()=>stock(data.rows,'All items'));
@@ -183,6 +224,8 @@ function home(){
   card('Taken this week',w.reduce((s,l)=>s+Number(l.qty),0),()=>{page('Taken this week');logs(w)});
   card('Units served this week',units.length,()=>{page('Units served');units.forEach(u=>btn(u,()=>{page(u);logs(data.log.filter(l=>l.building+' apt '+l.apt===u))},null,'full'))});
   btn('Update stock',()=>stock(data.rows,'Update stock'),null,'full');
+  btn('\ud83d\ude9a Scan delivery',()=>{mode='delivery';fromDash=true;cart={};sendId=null;say('');takeout()},null,'full');
+  btn('Units (view or delete)',unitList,null,'full');
   btn('All take-outs (delete mistakes)',()=>{page('All take-outs');logs(data.log)},null,'full');
   btn('Reports',report,null,'full');
   btn('Print QR codes',labels,null,'full');
@@ -196,6 +239,18 @@ function home(){
   if(!Object.keys(out).length)el('p','Nothing reported.');
   else el('small','An item leaves this list when you add a delivery or change On hand.');
   el('h3','Recent take-outs');logs(data.log.slice(-10));
+}
+function unitList(){
+  page('Units');
+  const all=new Map();[...data.log,...(data.out||[])].forEach(l=>all.set((l.building||'')+'|'+l.apt,{building:l.building||'',apt:l.apt}));
+  [...all.values()].forEach(u=>btn(u.building+' apt '+u.apt,()=>unitPage(u),null,'full alt'));
+  if(!all.size)el('p','No units yet.');
+}
+function unitPage(u){
+  const same=l=>(l.building||'')===u.building&&l.apt===u.apt;
+  page(u.building+' apt '+u.apt);logs(data.log.filter(same));
+  (data.out||[]).filter(same).forEach(o=>el('div','Out of stock: #'+o.code+' '+o.item,null,'row low'));
+  btn('Delete entire unit',()=>{if(confirm('Delete everything for '+u.building+' apt '+u.apt+'? All its records are removed and stock is put back. This cannot be undone.'))load(null,null,u)},null,'full red');
 }
 function stock(rows,title){
   page(title);
@@ -229,7 +284,7 @@ function report(){
       const day=new Date(l.time).toLocaleDateString('en-CA');
       return(!from.value||day>=from.value)&&(!to.value||day<=to.value)&&(!apt.value.trim()||l.apt===apt.value.trim());
     });
-    const cell=v=>{v=String(v);if(/^[=+\-@]/.test(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'};
+    const cell=v=>{if(typeof v==='number')return v;v=String(v);if(/^[=+\-@]/.test(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'};
     const csv=[['Date and time','Building','Apartment','Name','Code','Item','Quantity']]
       .concat(list.map(l=>[new Date(l.time).toLocaleString(),l.building,l.apt,l.name,'#'+l.code,l.item,l.qty]))
       .map(r=>r.map(cell).join(',')).join('\n');
