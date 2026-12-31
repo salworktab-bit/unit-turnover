@@ -10,6 +10,9 @@ input,select,button{font-size:17px;padding:10px;margin:4px 0;box-sizing:border-b
 .row input{width:80px}
 .fields{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}.fields label{font-size:13px}.fields input{width:100%;display:block}
 .save{position:sticky;bottom:8px}
+#miss{position:fixed;inset:0;background:#fff;overflow:auto;padding:14px;z-index:9}#miss>div{max-width:700px;margin:0 auto}
+#miss .row{display:flex;justify-content:space-between;align-items:center;gap:8px}#miss .row button{background:#fff;color:#b00020;border:1px solid #b00020;font-size:14px;padding:7px}
+#miss .row button.on{background:#b00020;color:#fff}
 #sheet{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px;z-index:10}
 #sheet>div{background:#fff;border-radius:12px;padding:16px;width:100%;max-width:360px;text-align:center}
 #sheet input{width:90px;text-align:center;font-size:24px;margin:4px 8px}.label{display:inline-block;width:200px;text-align:center;margin:8px;break-inside:avoid}
@@ -20,7 +23,36 @@ input,select,button{font-size:17px;padding:10px;margin:4px 0;box-sizing:border-b
 <script>
 const API='https://script.google.com/macros/s/AKfycbylwK6TPz9q90RwfQSR27E1MLDLqKgENryMXuqWys8qR1iLeisL_VphR8pl0ZhwEVv4CQ/exec';
 const app=document.getElementById('app'), msg=document.getElementById('msg');
-let names={}, cart={}, data, key='', scanner, last={}, sendId;
+let names={}, cart={}, data, key='', scanner, last={}, sendId, oos=new Set();
+// Items that must be taken or marked out of stock: all of one set, plus the rest
+const SETS=[['1A','1B','1C','1D'],['2A','2B','2C','2D','2E']];
+const REQUIRED=['3','4','5','6','7','8','9','10','11','12','13','14','15','16','18','21','22'];
+function missing(){
+  const need=c=>names[c]&&!cart[c]&&!oos.has(c);
+  const left=SETS.map(s=>s.filter(need));
+  let list=REQUIRED.filter(need), note='';
+  if(left[0].length&&left[1].length){
+    const started=SETS.map((s,i)=>s.length-left[i].length);
+    if(!started[0]&&!started[1]){list=[...left[0],...left[1],...list];note='For #1 and #2 you need only one of the two sets.'}
+    else{const i=started[1]/SETS[1].length>started[0]/SETS[0].length?1:0;list=[...left[i],...list]}
+  }
+  return{list,note};
+}
+function showMissing(m){
+  const page=el('div',null,document.body);page.id='miss';const box=el('div',null,page);
+  el('h2','Items missing. Not submitted.',box,'low');
+  if(m.note)el('p',m.note,box);
+  let done;
+  m.list.forEach(c=>{
+    const row=el('div',null,box,'row');el('span','#'+c+' '+names[c],row);
+    const b=btn('Out of stock',()=>{
+      oos.has(c)?oos.delete(c):oos.add(c);
+      const on=oos.has(c);b.className=on?'on':'';b.textContent=on?'Out of stock \u2713':'Out of stock';
+      done.textContent=missing().list.length?'Go back and scan':'Done, now press Submit';
+    },row);
+  });
+  done=btn('Go back and scan',()=>{const more=missing().list.length;page.remove();say('');if(more)startScan()},box,'full');
+}
 
 function el(tag,text,parent,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;(parent||app).append(e);return e}
 function btn(text,fn,parent,cls){const b=el('button',text,parent,cls);b.onclick=fn;return b}
@@ -32,7 +64,7 @@ async function call(body){
 }
 
 async function takeout(){
-  app.textContent='';cart={};
+  app.textContent='';cart={};oos.clear();
   const building=input('Building address','820 Glenmore');
   const apt=input('Apartment',''), name=input('Name','');
   el('p','Date: '+new Date().toLocaleDateString());
@@ -43,11 +75,14 @@ async function takeout(){
   const list=el('div');list.id='cart';
   const send=btn('Submit',async()=>{
     const lines=Object.keys(cart).map(c=>({code:c,qty:cart[c].value}));
-    if(!apt.value.trim()||!name.value.trim()||!lines.length) return say('Enter apartment, name and at least one item.');
+    if(!apt.value.trim()||!name.value.trim()) return say('Enter apartment and name.');
+    const m=missing();
+    if(m.list.length){await stopScan();say('Items missing.');return showMissing(m)}
     send.disabled=true;say('Saving...');await stopScan();
+    const out=[...oos].filter(c=>!cart[c]);
     sendId=sendId||String(Date.now())+Math.random();
     try{
-      await call({action:'submit',id:sendId,building:building.value,apt:apt.value.trim(),name:name.value.trim(),lines});
+      await call({action:'submit',id:sendId,building:building.value,apt:apt.value.trim(),name:name.value.trim(),lines,oos:out});
       cart={};sendId=null;await takeout();say('Saved. Thank you!');
     }catch(e){say('Not saved: '+e.message);send.disabled=false}
   },null,'full');
@@ -82,7 +117,7 @@ function add(code){
 }
 function addRow(code,n){
   const row=el('div','#'+code+' '+names[code]+' ',document.getElementById('cart'),'row');
-  const q=input('Qty',n,row,'number');q.min=1;cart[code]=q;
+  const q=input('Qty',n,row,'number');q.min=1;cart[code]=q;oos.delete(code);
   btn('Remove',()=>{delete cart[code];row.remove()},row);
 }
 async function startScan(){
